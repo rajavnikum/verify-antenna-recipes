@@ -6,27 +6,26 @@ Prepare an IBM Verify tenant and an appropriately licensed HashiCorp Vault insta
 
 **Next:** [Step 1 — Transmitter](../transmitter/README.md). For installation and API concepts, see [official documentation URLs](OFFICIAL_LINKS.md).
 
-## 1. Start in the correct directory
+## 1. Setting Up the Local Directory
 
-Extract the package. Open Terminal 2 and navigate into the recipe directory (**not** the Vault binary directory). Replace the example path with your own extracted location:
+
+If you did not clone the repository, copy the entire recipe directory to your local system.
+
+Open a terminal and navigate to the recipe directory.Replace the example path with your own extracted location:
 
 ```bash
-cd "/path/to/verify-antenna-recipes/recipes/verify-vault"
+cd recipes/verify-vault-agent-sync/verify-vault
 pwd
-node tests/test_handlers.cjs   # Optional; offline only, requires Node.js
 cd lab
-pwd
 umask 077
 ```
-
-`node tests/test_handlers.cjs` must run from the **recipe root**. If already inside `lab/`, use `node ../tests/test_handlers.cjs`. Passing these offline tests does not verify live Verify/Vault connectivity.
 
 Use Terminal 1 for the Vault server, Terminal 2 for commands in `lab/`, and Terminal 3 for ngrok during the transmitter setup. Unless stated otherwise, commands below run from `recipes/verify-vault/lab/`.
 
 ## 2. Install prerequisites
 
 - Licensed Vault Enterprise with the OAuth resource-server and Agent Registry APIs available on the deployed build. Confirm entitlement/version with your Vault administrator. See https://developer.hashicorp.com/vault/ai and https://developer.hashicorp.com/vault/tutorials/get-started/install-binary
-- IBM Verify tenant with an API client allowed to read the agent; agent creation/status changes and notification webhook setup may require additional administrative privileges. See https://www.ibm.com/docs/en/security-verify?topic=access-creating-api-clients
+- IBM Verify tenant with an API client allowed to read the agent(`readAgents` entitlement); agent creation/status changes and notification webhook setup may require additional administrative privileges. See https://www.ibm.com/docs/en/security-verify?topic=access-creating-api-clients
 - Docker Engine/Compose, Python 3, `jq`, OpenSSL, `envsubst` (from `gettext`), `curl`, and ngrok. Node.js is optional for unit tests. See [official links](OFFICIAL_LINKS.md).
 
 For macOS with Homebrew:
