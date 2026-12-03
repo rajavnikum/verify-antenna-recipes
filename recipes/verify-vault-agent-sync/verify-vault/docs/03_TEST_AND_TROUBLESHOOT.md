@@ -2,13 +2,13 @@
 
 **Back:** [Receiver setup](../vault-receiver/README.md) · **Start:** [Recipe README](../README.md)
 
-In Terminal 2, work from `recipes/verify-vault/lab`; source `scripts/00_env.sh`. First run the **synthetic notification** to isolate transport, then validate the **real Verify webhook** without synthetic calls. Do not call a partial transport test "synchronization complete".
+In Terminal 2, work from `recipes/verify-vault-agent-sync/verify-vault/lab` and load the environment by sourcing `scripts/00_env.sh`. Begin with a **synthetic notification** to validate event processing independently of the webhook subscription. Then validate the **real Verify webhook** without synthetic calls to confirm automatic end-to-end synchronization.
 
 ## Validate Vault synchronization from the CLI
 
-The reliable validation is a **targeted lookup by Vault entity UUID**, not a broad `vault list agent-registry` command. An empty list result can mean no enumerable keys are returned at that path; it does not by itself prove that the synchronization failed.
+Validate synchronization using a **targeted lookup by Vault entity UUID**. Broad listing commands such as `vault list agent-registry` are optional diagnostics; an empty list may indicate that the path returns no enumerable keys.
 
-For a compact read-only check, from `lab/` run:
+For a read-only validation of the entity and its registration, run the following command from `lab/` once the agent has been synchronized:
 
 ```bash
 bash scripts/validate_vault_sync.sh '<Verify-Agent-ID>'
@@ -16,7 +16,7 @@ bash scripts/validate_vault_sync.sh '<Verify-Agent-ID>'
 
 This prints the matched entity and the registration by its **Vault entity UUID**, or exits with a failure. It does not create, update or delete Vault objects.
 
-After you know the IBM Verify Agent ID (`AGENT_ID`), run from `lab/`:
+To inspect the synchronized objects individually, use the IBM Verify Agent ID (`AGENT_ID`) and run the following commands from `lab/`:
 
 ```bash
 source scripts/00_env.sh
@@ -28,7 +28,7 @@ vault read -format=json "agent-registry/registration/entity-id/$VAULT_ENTITY_ID"
 jq '.data' synced-registration.json
 ```
 
-**Pass criteria:** the entity is named `verify-agent-$AGENT_ID`; its UUID is captured in `VAULT_ENTITY_ID`; its alias uses the expected Verify OAuth client and accessor; and the registration lookup succeeds with matching `entity_id` and ceiling policy. The Vault entity UUID is **not** the Verify Agent ID. A successful entity read alone is not a complete registration check.
+**Pass criteria:** the entity is named `verify-agent-$AGENT_ID`; its UUID is captured in `VAULT_ENTITY_ID`; its alias uses the expected Verify OAuth client and accessor; and the registration lookup succeeds with matching `entity_id` and ceiling policy. The Vault entity UUID is distinct from the Verify Agent ID. Verify both the entity and its registration.
 
 The following commands are **optional** listing diagnostics:
 
@@ -38,9 +38,9 @@ vault list agent-registry/registration/id
 vault list agent-registry/registration/display-name
 ```
 
-If `vault list agent-registry/...` prints `No value found`, continue to the **targeted registration lookup** above. If the direct registration lookup returns 404, investigate the receiver's registration API call and recent logs; if it returns 403, check token permissions. Do not use an arbitrary `agent-registry/registration/<name>` path to validate the registration.
+If `vault list agent-registry/...` prints `No value found`, use the **targeted registration lookup** above. A direct registration lookup returning 404 indicates that the registration was not found; inspect the receiver registration API call and recent logs. For a 403 response, check token permissions. Use the entity-ID registration endpoint for validation rather than an arbitrary `agent-registry/registration/<name>` path.
 
-For raw HTTP status and response body:
+For additional troubleshooting, use the following command to inspect the raw HTTP response body and status:
 
 ```bash
 curl -sS -w '\nHTTP %{http_code}\n' \
@@ -53,9 +53,9 @@ After suspension, the same entity UUID should be `disabled=true` and registratio
 
 ## Create/select an agent with an eligible OAuth association
 
-## 14. Create a dedicated agent and actor client
+### 14. Create a dedicated agent and actor client
 
-In Terminal 2, ensure your Step 5 token is still valid. Create the agent:
+In Terminal 2, confirm that the access token obtained in Step 5 of the [preparation guide](00_PREPARE.md) is still valid. Create a dedicated agent using the following commands. If the intended agent and client already exist, follow the existing-agent route below instead.
 
 ```bash
 cat > agent-create.json <<'JSON'
@@ -71,7 +71,7 @@ export AGENT_ID
 jq '{id,displayName,status}' agent-created.json
 ```
 
-Create the OAuth actor application (DCR must be enabled for this administrative credential):
+Create the OAuth actor application using dynamic client registration (DCR). The administrative credential must be authorized to use DCR.
 
 ```bash
 cat > actor-create.json <<'JSON'
@@ -92,9 +92,9 @@ In Verify Admin Console:
 3. Select `Course Assistant Sync Lab Actor` as its OAuth identity application and save.
 4. Reopen and confirm the association.
 
-If these UI labels differ in your tenant, use the corresponding agent/application association view. Do not put computed `oauthClients` into the agent creation payload.
+If the UI labels differ in your tenant, use the corresponding agent/application association view. Configure `oauthClients` through the supported association mechanism; it is a computed property rather than an agent creation input.
 
-Read the agent and verify the purpose-aware association:
+Retrieve the agent and confirm that the selected OAuth client has the required `agent_id` purpose:
 
 ```bash
 curl --fail-with-body -sS \
@@ -107,25 +107,25 @@ jq -e --arg client "$ACTOR_CLIENT_ID" \
  agent-current.json
 ```
 
-Expected: `true`. The response must actually include `purposes:["agent_id"]` on the selected client. If purposes are absent, configure the association through the supported Verify mechanism and read the agent again to confirm it is included. This guide does not invent a write to the computed oauthClients property. If the current build cannot expose purposes, this strict recipe cannot provision until that API/configuration gap is resolved.
+**Expected result:** `true`. The response must include `purposes:["agent_id"]` on the selected client. If purposes are absent, configure the association using the supported Verify mechanism and retrieve the agent again. Provisioning requires purpose metadata to be available through the Verify API.
 
-Stop if absent/false. On an ACTIVE agent with omitted purposes the receiver raises `Association purpose unavailable` before Vault writes. That condition is no longer translated into delete. Exactly one eligible association is supported. Raw client strings in audit feedback are not proof of purpose. The agent may need review before activation; inspect its actual state rather than assuming an initial status.
+Proceed only after the association check succeeds. For an ACTIVE agent with omitted purposes, the receiver reports `Association purpose unavailable` before making Vault changes; it does not deprovision the agent based on missing purpose data. Exactly one eligible association is supported. Confirm the purpose using the agent response, as raw client strings in audit feedback do not establish eligibility. Check the current agent status and complete any required review before activation.
 
-**Existing-agent route:** skip POST creation and DCR if the intended agent/client already exists. A 409 conflict does not return the existing ID; do not run `export AGENT_ID=$(jq ...)` against that error body. For example, an existing agent might be selected (replace both IDs with your own):
+**Existing-agent route:** skip POST creation and DCR if the intended agent and client already exist. A 409 conflict response does not contain the existing ID; obtain the IDs from the existing resources instead of running `export AGENT_ID=$(jq ...)` against the error response. Set both IDs using your existing resources:
 
 ```bash
 export AGENT_ID="<YOUR_VERIFY_AGENT_ID>"
 export ACTOR_CLIENT_ID="<YOUR_ACTOR_CLIENT_ID>"
 ```
 
-Read the selected agent ID and confirm its display name and association before proceeding. Run the same GET and association checks. Do not use an agent whose Vault entity has unrelated policy configuration: this handler sets directly assigned entity policies to empty and uses the registration ceiling instead.
+Retrieve the selected agent and confirm its display name and OAuth association using the same GET and association checks above. Select a dedicated agent whose Vault entity has no unrelated policy configuration, because the handler clears directly assigned entity policies and uses the registration ceiling policy instead.
 
 
 ## Activate, verify initial registration
 
-## 15. Activate and test initial synchronization
+### 15. Activate and test initial synchronization
 
-Activate the dedicated agent through your authorized Verify UI/reviewer workflow. Confirm using GET:
+Activate the dedicated agent through the authorized Verify UI or reviewer workflow. Retrieve the agent to confirm that its status is ACTIVE:
 
 ```bash
 curl --fail-with-body -sS \
@@ -135,15 +135,15 @@ curl --fail-with-body -sS \
 jq -e '.status=="ACTIVE"' agent-current.json
 ```
 
-For a fast test independent of the webhook subscription:
+To validate event processing independently of the webhook subscription, send a synthetic management notification:
 
 ```bash
 bash scripts/send_test_modification.sh
 ```
 
-This sends a synthetic management notification for your real Agent ID. The receiver reads the current real agent state; changing a fixture cannot bypass Verify activation or association checks. An HTTP ingestion success alone is not a pass.
+The notification contains the actual Agent ID. The receiver retrieves the current agent state from Verify, so activation and OAuth association checks still apply. Successful HTTP ingestion confirms notification acceptance; use the Vault checks below to validate synchronization.
 
-Allow at least one polling interval (start with 30 seconds):
+Allow at least one polling interval (start with 30 seconds), then inspect the Antenna logs and retrieve the synchronized Vault entity:
 
 ```bash
 sleep 30
@@ -152,7 +152,7 @@ vault read -format=json "identity/entity/name/verify-agent-$AGENT_ID" \
  > synced-entity.json
 ```
 
-Only after the read succeeds:
+After the entity lookup succeeds, retrieve its Vault UUID and the corresponding Agent Registry registration:
 
 ```bash
 export VAULT_ENTITY_ID=$(jq -er '.data.id' synced-entity.json)
@@ -163,7 +163,7 @@ vault read -format=json \
 jq '.data' synced-registration.json
 ```
 
-Pass conditions:
+**Pass criteria:**
 
 - Entity name `verify-agent-<Verify Agent ID>`, with `disabled=false`.
 - Alias name equals `ACTOR_CLIENT_ID`; mount accessor equals `VAULT_MOUNT_ACCESSOR`.
@@ -171,20 +171,20 @@ Pass conditions:
 - Registration has the expected ceiling policy and `optional_authorization_details=false`.
 - Direct entity policies are empty; the ceiling lives on the registration.
 
-Optional registry listing (do not use an empty list as the decisive sync result):
+Optional registry listing for diagnostics (use the targeted registration lookup for the synchronization result):
 
 ```bash
 vault list agent-registry/registration/display-name
 ```
 
-If aliases are empty or registration missing, stop and inspect receiver HTTP errors, profile accessor and purpose-aware association. A visible entity alone does not prove registration succeeded.
+If aliases are empty or the registration is missing, resolve the issue before proceeding. Inspect receiver HTTP errors, the profile accessor and the purpose-aware association. Confirm both the entity and its registration.
 
 
 ## Modification → suspension → reactivation
 
-## 16. Test the agent modification feedback
+### 16. Test the agent modification notification
 
-Edit the agent description in Verify, for example to `Updated Verify Vault lab description`, and save. For synthetic-only testing, run the synthetic script again after the real change. For webhook testing, do not run it.
+Edit the agent description in Verify, for example to `Updated Verify Vault lab description`, and save. For synthetic-only testing, run the synthetic script again after the real change. For automatic webhook testing, rely on the Verify notification without running the synthetic script. Use the following commands to validate the resulting registration and entity:
 
 ```bash
 sleep 30
@@ -196,15 +196,15 @@ vault read -format=json "identity/entity/name/verify-agent-$AGENT_ID" \
  | jq '.data | {id,disabled}'
 ```
 
-Expected: updated description and unchanged Vault entity UUID. A display-name change updates registration without renaming the stable entity.
+**Expected result:** The description is updated and the Vault entity UUID is unchanged. A display-name change updates the registration without renaming the stable entity.
 
-For the **real webhook** event, inspect the received notification in ngrok. Your real event has `data.modified` as a JSON string containing attribute-keyed objects, for example:
+For the **real webhook** event, inspect the notification received by ngrok. The following example shows `data.modified` as a JSON string containing attribute-keyed objects:
 
 ```json
 "modified":"[{\"status\":{\"new\":\"ACTIVE\",\"old\":\"SUSPENDED\"}},{\"oauthClients\":{\"new\":[\"<client-ID>\"],\"old\":null}}]"
 ```
 
-The transmitter mapper parses the string first and emits replace operations using each new value. It also accepts an already parsed attribute-keyed object or supported array form. Resource ID comes from data.id/data.agentId/data.agentid; txn comes from source txn or audit id. Confirm the notification payload in the target tenant matches an accepted format.
+The transmitter mapper parses the string and emits replace operations using each new value. It also accepts an already parsed attribute-keyed object or a supported array form. The resource ID is obtained from data.id/data.agentId/data.agentid, and txn from the source txn or audit ID. Confirm that the target tenant sends a supported notification format.
 
 The expected transformed modification contains:
 
@@ -223,20 +223,20 @@ The expected transformed modification contains:
 }
 ```
 
-Use available Antenna diagnostics to inspect the decoded, signature-verified SET and confirm the image accepts the SCIM subject and preserves `txn`. Antenna adds the signed envelope fields; the mock tests do not validate that transport behavior.
+Use the available Antenna diagnostics to inspect the decoded, signature-verified SET and confirm that the image accepts the SCIM subject and preserves `txn`. Antenna adds the signed envelope fields. Transport validation is separate from the offline mock tests.
 
 
-## 17. Suspend and verify removal/disable
+### 17. Suspend and verify entity disablement and registration removal
 
-Set the real agent to **SUSPENDED** through Verify's authorized UI. Confirm its status with the GET from Step 15, changing the jq check to `.status=="SUSPENDED"`.
+Set the agent to **SUSPENDED** through the authorized Verify UI. Confirm its status using the GET from Step 15, changing the jq check to `.status=="SUSPENDED"`.
 
-If still using synthetic delivery:
+For synthetic-only testing, send the notification after changing the agent status:
 
 ```bash
 bash scripts/send_test_modification.sh
 ```
 
-For real webhook testing, omit that command. After one polling interval:
+For automatic webhook testing, rely on the Verify notification instead. After one polling interval, verify the entity and registration:
 
 ```bash
 sleep 30
@@ -247,14 +247,14 @@ curl -sS --max-time 20 -o registration-after-suspend.json \
  "$VAULT_ADDR/v1/agent-registry/registration/entity-id/$VAULT_ENTITY_ID"
 ```
 
-Expected: same entity UUID, `disabled=true`, retained alias; registration lookup returns an explicit not-found response, normally 404. A 401/403, timeout or 5xx is a failure, not evidence of removal.
+**Expected result:** The entity retains the same UUID and alias, with `disabled=true`. The registration lookup returns an explicit not-found response, normally 404. Treat a 401/403, timeout or 5xx response as a failed validation.
 
-The receiver disables the entity before deleting the registration. A partial failure needs recovery/retry. This does not prove that every previously issued runtime token or external session has been revoked.
+The receiver disables the entity before deleting the registration. Recover or retry if either operation fails. This test validates the Vault entity and registration lifecycle; revocation of previously issued runtime tokens or external sessions is outside its scope.
 
 
-## 18. Reactivate and test repeat delivery
+### 18. Reactivate and test repeat delivery
 
-Reactivate the same agent with the same associated client. If using synthetic delivery, run the script once more. Wait for processing, then:
+Reactivate the same agent with the same associated client. For synthetic-only testing, run the script once more. Allow time for processing, then verify the entity and registration:
 
 ```bash
 vault read -format=json "identity/entity/id/$VAULT_ENTITY_ID" \
@@ -262,14 +262,14 @@ vault read -format=json "identity/entity/id/$VAULT_ENTITY_ID" \
 vault read "agent-registry/registration/entity-id/$VAULT_ENTITY_ID"
 ```
 
-Expected: same entity UUID, `disabled=false`, registration recreated. Registration ID may change because it was removed during suspension.
+**Expected result:** The entity retains the same UUID, with `disabled=false`, and the registration is recreated. The registration ID may change because the registration was removed during suspension.
 
-For a repeat-reconciliation check, send another synthetic notification without changing Verify state and re-read the objects. Expected: no extra entity/registration. For true duplicate-delivery testing, replay the same captured management request in the isolated lab and verify the same convergence; the synthetic script generates a new transaction on each run.
+To validate repeat reconciliation, send another synthetic notification without changing Verify state and retrieve the objects again. Confirm that no additional entity or registration is created. To test duplicate delivery, replay the same captured management request in the isolated lab and confirm the same result; the synthetic script generates a new transaction on each run.
 
 
 ## 19. Complete automatic end-to-end testing
 
-Repeat these actions **without any synthetic calls**:
+To validate automatic end-to-end delivery, repeat the following actions in Verify without sending any synthetic notifications:
 
 | Verify action | Check |
 |---|---|
@@ -277,9 +277,9 @@ Repeat these actions **without any synthetic calls**:
 | Suspension | Real webhook, disabled entity and absent registration |
 | Reactivation | Real webhook, same entity enabled and registration recreated |
 
-Correlate the real agent ID, transaction/event ID, transmitter processing, receiver processing and final Vault reads. A connection-test success or synthetic smoke test alone does not establish automatic delivery.
+Correlate the agent ID and transaction/event ID across Verify webhook delivery, transmitter processing, receiver processing and the final Vault reads. A successful webhook connection test or synthetic smoke test validates only part of this flow.
 
-**Known feedback issue:** UI-only OAuth association changes may call appAccess APIs without an agent modified event. Associate before initial activation. Observe association-only edits separately; no notification is a known coverage gap, not a passing sync test. Hard deletion, multiple eligible clients, alias rotation, guaranteed ordering and reconciliation after missed events are not implemented here.
+**Known limitations:** UI-only OAuth association changes may call appAccess APIs without emitting an agent modified event. Configure the association before initial activation. Validate association-only edits separately; if no notification is emitted, automatic synchronization for that change is not covered. Hard deletion, multiple eligible clients, alias rotation, guaranteed ordering and reconciliation after missed events are outside the scope of this recipe.
 
 
 ## 20. Troubleshooting, restart and cleanup
@@ -292,40 +292,40 @@ Correlate the real agent ID, transaction/event ID, transmitter processing, recei
 | Public metadata fails only | ngrok forwarding and unchanged public URL |
 | Verify GET 401/403 | Token expiry and agent-read permission |
 | Verify GET 404/406 | Agent endpoint, Agent ID and SCIM Accept header |
-| Receiver cannot reach Vault | Host listener, `host.docker.internal`, Colima routing and port 8200 |
+| Receiver cannot reach Vault | Host listener, `host.docker.internal`, container-to-host routing and port 8200 |
 | No SCIM event | Audit filter, actual `data.modified`/ID shape and webhook selection |
-| No polling/delivery | Stream created once and both SCIM types requested |
+| No polling/delivery | Existing stream configuration and subscription to both SCIM event types |
 | Multiple eligible clients/stale alias error | Dedicated one-client agent; rotation requires reconciliation |
 
-Inspect recent logs:
+To investigate a processing or delivery issue, inspect recent transmitter and receiver logs:
 
 ```bash
 docker compose logs --since=10m antenna-transmitter antenna-receiver
 ```
 
-After editing handler templates or environment settings:
+After updating handler templates or environment settings using your preferred text editor, render the configuration and recreate the containers:
 
 ```bash
 bash scripts/03_render_templates.sh
 docker compose up -d --force-recreate
 ```
 
-Do not regenerate certificates for ordinary retries. If ngrok's URL changes, rerender Antenna configuration, update the webhook and migrate/recreate the stream through supported management with the new metadata URL. If dev Vault restarts, repeat Steps 6–7, update the accessor, rerender and reconcile the agent again.
+Retain the existing certificates for ordinary retries. If the ngrok URL changes, render the Antenna configuration again, update the webhook and migrate or recreate the stream using supported management operations with the new metadata URL. If development Vault restarts, repeat Steps 6–7 of the preparation guide, update the accessor, render the configuration again and reconcile the agent.
 
-To stop only this Antenna lab:
+To stop the Antenna services for this lab:
 
 ```bash
 docker compose down
 ```
 
-Retain the database and key directories while diagnosing. Disable the lab webhook and retire the test stream through supported management when finished. Stop Terminal 3 to close ngrok. Stop development Vault only when you accept losing its in-memory state.
+Retain the database and key directories while troubleshooting. When testing is complete, disable the lab webhook, retire the test stream using supported management operations, and stop ngrok in Terminal 3. Stop development Vault when its in-memory state is no longer required.
 
 ## Record test results
 
-Capture the installed Vault and Antenna versions, configured subject format, Verify webhook delivery result, receiver stream status, and Vault API results for each lifecycle test. Confirm the actual OAuth association purpose and ingress authentication before marking the deployment ready.
+Record the installed Vault and Antenna versions, configured subject format, Verify webhook delivery result, receiver stream status and Vault API results for each lifecycle test. Confirm the actual OAuth association purpose and ingress authentication before completing deployment validation.
 
 
-## Release acceptance checklist
+## Deployment validation checklist
 
 - [ ] Vault API/license/feature compatibility established on installed build.
 - [ ] Verify GET shows `status=ACTIVE` and eligible `oauthClients[].purposes` containing `agent_id`.
